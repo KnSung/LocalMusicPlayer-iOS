@@ -7,35 +7,112 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: read
+  issues: write
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build-ipa:
-    name: Build LocalMusicPlayer unsigned IPA
+    name: Build MusicApp unsigned IPA
     runs-on: macos-15
 
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
-
-      - name: Show Xcode version
-        run: xcodebuild -version
-
-      - name: Build unsigned IPA
+      - name: Download Xcode 16 source ZIP
         run: |
           set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 \
+            -o source.zip \
+            "https://aka.doubaocdn.com/s/dqgSpXFuOs"
+          rm -rf extracted
+          mkdir extracted
+          unzip -q source.zip -d extracted
+          test -d extracted/MusicPlayer-Xcode16
+
+      - name: Show Xcode and schemes
+        working-directory: extracted/MusicPlayer-Xcode16
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcodebuild -list -project MusicApp.xcodeproj
+
+      - name: Build unsigned IPA
+        id: build
+        working-directory: extracted/MusicPlayer-Xcode16
+        run: |
+          set -o pipefail
           chmod +x scripts/build_unsigned_ipa.sh
-          ./scripts/build_unsigned_ipa.sh
+          ./scripts/build_unsigned_ipa.sh 2>&1 | tee build.log
+
+      - name: Publish failure summary
+        if: failure()
+        working-directory: extracted/MusicPlayer-Xcode16
+        run: |
+          {
+            echo "## Xcode build errors"
+            echo '```text'
+            grep -E "error:|xcodebuild: error|BUILD FAILED|failed with exit code|cannot be opened|future Xcode|Could not resolve" build.log 2>/dev/null | tail -160 || true
+            echo '```'
+            echo "## Last 200 log lines"
+            echo '```text'
+            tail -200 build.log 2>/dev/null || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create diagnostic issue
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let log = '';
+            try { log = fs.readFileSync('extracted/MusicPlayer-Xcode16/build.log', 'utf8'); } catch {}
+            const errors = log.split(/\r?\n/)
+              .filter(l => /error:|xcodebuild: error|BUILD FAILED|failed with exit code|cannot be opened|future Xcode|Could not resolve/i.test(l))
+              .slice(-100).join('\n');
+            const body = `Cloud Xcode build failed for run ${context.runNumber}.\n\n## Matching errors\n\`\`\`text\n${errors || 'No matching error lines captured.'}\n\`\`\`\n\n## build.log tail\n\`\`\`text\n${log.slice(-16000)}\n\`\`\``;
+            const title = `Xcode build failure #${context.runNumber}`;
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 20
+            });
+            if (!existing.data.some(i => i.title === title)) {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body
+              });
+            }
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: extracted/MusicPlayer-Xcode16/build.log
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Verify IPA exists
+        if: success()
+        working-directory: extracted/MusicPlayer-Xcode16
         run: |
           set -euo pipefail
           test -f dist/LocalMusicPlayer-unsigned.ipa
           ls -lh dist/LocalMusicPlayer-unsigned.ipa
           shasum -a 256 dist/LocalMusicPlayer-unsigned.ipa
 
-      - name: Upload IPA artifact
+      - name: Upload unsigned IPA
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: LocalMusicPlayer-unsigned-ipa
-          path: dist/LocalMusicPlayer-unsigned.ipa
+          path: extracted/MusicPlayer-Xcode16/dist/LocalMusicPlayer-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
