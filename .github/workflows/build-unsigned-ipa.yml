@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 defaults:
   run:
@@ -24,10 +23,8 @@ jobs:
       - name: Download Xcode 16 source ZIP
         run: |
           set -euo pipefail
-          curl -fL --retry 3 --retry-delay 2 \
-            -o source.zip \
-            "https://aka.doubaocdn.com/s/WoV5CtXZMZ"
-          echo "04f4063d673e9b7018529e1be2757a005667562bda4b58401280a6757a9623ff  source.zip" | sha256sum -c -
+          curl -fL --retry 3 --retry-delay 2 -o source.zip "https://aka.doubaocdn.com/s/VgWW8iG3U8"
+          echo "529bb1ead0dfe0b1c838ec8970b82a12ed7e88da93a921b715f0ce02d8afa21b  source.zip" | sha256sum -c -
           rm -rf extracted
           mkdir extracted
           unzip -q source.zip -d extracted
@@ -36,7 +33,6 @@ jobs:
       - name: Show Xcode and schemes
         working-directory: extracted/MusicPlayer-Xcode16
         run: |
-          set -euo pipefail
           xcodebuild -version
           xcodebuild -list -project MusicApp.xcodeproj
 
@@ -48,48 +44,11 @@ jobs:
           chmod +x scripts/build_unsigned_ipa.sh
           ./scripts/build_unsigned_ipa.sh 2>&1 | tee build.log
 
-      - name: Publish failure summary
+      - name: Show build errors on failure
         if: failure()
         working-directory: extracted/MusicPlayer-Xcode16
         run: |
-          {
-            echo "## Xcode build errors"
-            echo '```text'
-            grep -E "error:|xcodebuild: error|BUILD FAILED|failed with exit code|cannot be opened|future Xcode|Could not resolve" build.log 2>/dev/null | tail -160 || true
-            echo '```'
-            echo "## Last 200 log lines"
-            echo '```text'
-            tail -200 build.log 2>/dev/null || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Create diagnostic issue
-        if: failure()
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const fs = require('fs');
-            let log = '';
-            try { log = fs.readFileSync('extracted/MusicPlayer-Xcode16/build.log', 'utf8'); } catch {}
-            const errors = log.split(/\r?\n/)
-              .filter(l => /error:|xcodebuild: error|BUILD FAILED|failed with exit code|cannot be opened|future Xcode|Could not resolve/i.test(l))
-              .slice(-100).join('\n');
-            const body = `Cloud Xcode build failed for run ${context.runNumber}.\n\n## Matching errors\n\`\`\`text\n${errors || 'No matching error lines captured.'}\n\`\`\`\n\n## build.log tail\n\`\`\`text\n${log.slice(-16000)}\n\`\`\``;
-            const title = `Xcode build failure #${context.runNumber}`;
-            const existing = await github.rest.issues.listForRepo({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              state: 'open',
-              per_page: 20
-            });
-            if (!existing.data.some(i => i.title === title)) {
-              await github.rest.issues.create({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                title,
-                body
-              });
-            }
+          grep -E "error:|xcodebuild: error|BUILD FAILED|failed with exit code" build.log | tail -120 || true
 
       - name: Upload build logs
         if: always()
@@ -104,7 +63,6 @@ jobs:
         if: success()
         working-directory: extracted/MusicPlayer-Xcode16
         run: |
-          set -euo pipefail
           test -f dist/LocalMusicPlayer-unsigned.ipa
           ls -lh dist/LocalMusicPlayer-unsigned.ipa
           shasum -a 256 dist/LocalMusicPlayer-unsigned.ipa
