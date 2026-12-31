@@ -26,7 +26,8 @@ jobs:
           set -euo pipefail
           curl -fL --retry 3 --retry-delay 2 \
             -o source.zip \
-            "https://aka.doubaocdn.com/s/dqgSpXFuOs"
+            "https://aka.doubaocdn.com/s/WoV5CtXZMZ"
+          echo "04f4063d673e9b7018529e1be2757a005667562bda4b58401280a6757a9623ff  source.zip" | sha256sum -c -
           rm -rf extracted
           mkdir extracted
           unzip -q source.zip -d extracted
